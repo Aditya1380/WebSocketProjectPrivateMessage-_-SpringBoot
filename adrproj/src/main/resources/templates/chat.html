@@ -1,0 +1,549 @@
+<!-- <!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+<meta charset="UTF-8">
+<title>Private Chat - Stage 7E</title>
+
+<style>
+body {
+    font-family: Arial, sans-serif;
+    margin: 20px;
+    background-color: #eef1f5;
+}
+
+#chatBox {
+    border: 1px solid #ccc;
+    height: 350px;
+    overflow-y: scroll;
+    padding: 10px;
+    background: white;
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+}
+
+.msg {
+    margin: 6px 0;
+    padding: 8px 12px;
+    border-radius: 8px;
+    max-width: 75%;
+}
+
+.me {
+    background: #d1e7dd;
+    align-self: flex-end;
+    text-align: right;
+}
+
+.other {
+    background: #f8d7da;
+    align-self: flex-start;
+}
+
+.private {
+    border-left: 4px solid #0d6efd;
+}
+
+.system {
+    color: gray;
+    font-style: italic;
+    text-align: center;
+}
+
+.error {
+    background: #f8d7da;
+    border-left: 4px solid red;
+    color: #b10000;
+    align-self: center;
+}
+
+.topControls {
+    margin-bottom: 10px;
+}
+
+select, input[type="text"], button {
+    padding: 8px;
+    margin-right: 5px;
+}
+</style>
+</head>
+<body>
+
+<h2>💬 Private Chat (Enhanced UI)</h2>
+
+<div class="topControls">
+    <input type="text" id="username" placeholder="Enter username">
+    <button onclick="joinChat()">Join</button>
+</div>
+
+<div id="chatBox"></div>
+
+<br>
+
+<select id="targetUser">
+    <option value="">--Public Chat--</option>
+</select>
+
+<input type="text" id="msg" placeholder="Type message...">
+<button onclick="sendMessage()">Send</button>
+
+<script>
+let socket;
+let username;
+let pingInterval;
+
+/* ---------------- JOIN CHAT ---------------- */
+function joinChat() {
+    username = document.getElementById("username").value.trim();
+    if (!username) { alert("Enter username first!"); return; }
+    connectSocket();
+}
+
+/* ---------------- CONNECT SOCKET ---------------- */
+function connectSocket() {
+    socket = new WebSocket("ws://localhost:8080/chat");
+
+    socket.onopen = () => {
+        console.log("Connected!");
+
+        socket.send(JSON.stringify({
+            type: "JOIN",
+            sender: username
+        }));
+
+        startHeartbeat();
+    };
+
+    socket.onmessage = (event) => {
+        const msgObj = JSON.parse(event.data);
+        console.log("Received:", msgObj);
+
+        switch (msgObj.type) {
+
+            case "USER_LIST":
+                updateUserDropdown(msgObj.users);
+                break;
+
+            case "PRIVATE":
+                addPrivateMessage(msgObj);
+                break;
+
+            case "CHAT":
+                addPublicMessage(msgObj);
+                break;
+
+            case "ERROR":
+                addErrorMessage(msgObj.message);
+                break;
+
+            case "SYSTEM":
+                addSystemMessage(msgObj.message);
+                break;
+
+            default:
+                console.warn("Unknown type:", msgObj.type);
+                break;
+        }
+    };
+
+    socket.onclose = () => {
+        console.log("Disconnected. Reconnecting...");
+        stopHeartbeat();
+        setTimeout(connectSocket, 3000);
+    };
+}
+
+/* ---------------- MESSAGE RENDER ---------------- */
+function addPublicMessage(msgObj) {
+    const message = document.createElement("div");
+    message.classList.add("msg");
+
+    if (msgObj.sender === username) {
+        message.classList.add("me");
+    } else {
+        message.classList.add("other");
+    }
+
+    message.textContent = `${msgObj.sender}: ${msgObj.content}`;
+    chatBox.appendChild(message);
+    chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+function addPrivateMessage(msgObj) {
+    const message = document.createElement("div");
+    message.classList.add("msg", "private");
+
+    if (msgObj.sender === username) {
+        message.classList.add("me");
+        message.textContent = `You → ${msgObj.receiver}: ${msgObj.content}`;
+    } else {
+        message.classList.add("other");
+        message.textContent = `[PM] ${msgObj.sender}: ${msgObj.content}`;
+    }
+
+    chatBox.appendChild(message);
+    chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+function addSystemMessage(text) {
+    const msg = document.createElement("div");
+    msg.classList.add("msg", "system");
+    msg.textContent = text;
+    chatBox.appendChild(msg);
+    chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+function addErrorMessage(text) {
+    const msg = document.createElement("div");
+    msg.classList.add("msg", "error");
+    msg.textContent = "ERROR: " + text;
+    chatBox.appendChild(msg);
+    chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+/* ---------------- UPDATE USER DROPDOWN ---------------- */
+function updateUserDropdown(users) {
+    const dropdown = document.getElementById("targetUser");
+    dropdown.innerHTML = `<option value="">--Public Chat--</option>`;
+
+    users.forEach(user => {
+        if (user !== username) {
+            const option = document.createElement("option");
+            option.value = user;
+            option.textContent = user;
+            dropdown.appendChild(option);
+        }
+    });
+}
+
+/* ---------------- SEND MESSAGE ---------------- */
+function sendMessage() {
+    const content = document.getElementById("msg").value.trim();
+    if (!content || socket.readyState !== WebSocket.OPEN) return;
+
+    const target = document.getElementById("targetUser").value;
+
+    const payload = {
+        type: target ? "PRIVATE" : "CHAT",
+        sender: username,
+        target: target,
+        content: content
+    };
+
+    socket.send(JSON.stringify(payload));
+    document.getElementById("msg").value = "";
+}
+
+/* ---------------- HEARTBEAT ---------------- */
+function startHeartbeat() {
+    stopHeartbeat();
+    pingInterval = setInterval(() => {
+        if (socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({
+                type: "PING",
+                sender: username
+            }));
+        }
+    }, 55000);
+}
+
+function stopHeartbeat() {
+    if (pingInterval) {
+        clearInterval(pingInterval);
+        pingInterval = null;
+    }
+}
+</script>
+
+</body>
+</html>
+ -->
+ 
+ <!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Stage 7F - Private Chat Tabs</title>
+
+<style>
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #eceff1;
+}
+
+#container {
+    display: flex;
+    height: 100vh;
+}
+
+/* ---------- LEFT USER LIST ---------- */
+#userList {
+    width: 25%;
+    background: #ffffff;
+    border-right: 1px solid #ccc;
+    overflow-y: auto;
+}
+
+.userItem {
+    padding: 12px;
+    border-bottom: 1px solid #eee;
+    cursor: pointer;
+}
+
+.userItem:hover {
+    background: #f1f1f1;
+}
+
+.activeChat {
+    background: #dbeafe !important;
+}
+
+.unread {
+    font-weight: bold;
+    color: #0d6efd;
+}
+
+/* ---------- RIGHT CHAT WINDOW ---------- */
+#chatArea {
+    width: 75%;
+    display: flex;
+    flex-direction: column;
+}
+
+#chatHeader {
+    padding: 15px;
+    background: #0d6efd;
+    color: white;
+    font-size: 18px;
+}
+
+#chatBox {
+    flex-grow: 1;
+    overflow-y: auto;
+    padding: 15px;
+    background: #f8f9fa;
+}
+
+.msg {
+    padding: 8px 12px;
+    margin: 8px 0;
+    border-radius: 8px;
+    max-width: 65%;
+}
+
+.me {
+    background: #d1e7dd;
+    align-self: flex-end;
+}
+
+.other {
+    background: #f8d7da;
+    align-self: flex-start;
+}
+
+.private {
+    border-left: 4px solid #0d6efd;
+}
+
+/* ---------- MESSAGE INPUT ---------- */
+#inputArea {
+    padding: 10px;
+    background: white;
+    border-top: 1px solid #ccc;
+    display: flex;
+}
+
+#msgInput {
+    flex-grow: 1;
+    padding: 8px;
+}
+
+button {
+    margin-left: 10px;
+    padding: 8px 16px;
+}
+</style>
+
+</head>
+<body>
+
+<div>
+    <input type="text" id="username" placeholder="Enter username">
+    <button onclick="joinChat()">Join</button>
+</div>
+
+<div id="container" style="display:none;">
+    
+    <!-- LEFT — USER LIST -->
+    <div id="userList"></div>
+
+    <!-- RIGHT — CHAT WINDOW -->
+    <div id="chatArea">
+
+        <div id="chatHeader">Public Chat</div>
+
+        <div id="chatBox"></div>
+
+        <div id="inputArea">
+            <input id="msgInput" type="text" placeholder="Type message...">
+            <button onclick="sendMessage()">Send</button>
+        </div>
+    </div>
+</div>
+
+<script>
+let socket;
+let username;
+let selectedChat = "PUBLIC";   // default tab
+
+let chats = { "PUBLIC": [] }; // dynamic per-user storage
+
+/* ---------------- JOIN CHAT ---------------- */
+function joinChat() {
+    username = document.getElementById("username").value.trim();
+    if (!username) return alert("Enter username!");
+
+    document.getElementById("container").style.display = "flex";
+    connectSocket();
+}
+
+/* ---------------- CONNECT SOCKET ---------------- */
+function connectSocket() {
+    socket = new WebSocket("ws://localhost:8080/chat");
+
+    socket.onopen = () => {
+        socket.send(JSON.stringify({ type: "JOIN", sender: username }));
+    };
+
+    socket.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+
+        switch (msg.type) {
+            case "USER_LIST":
+                renderUserList(msg.users);
+                break;
+
+            case "CHAT":
+                storeMessage("PUBLIC", msg);
+                break;
+
+            case "PRIVATE":
+                handlePrivate(msg);
+                break;
+        }
+    };
+}
+
+/* ---------------- HANDLE PRIVATE MESSAGE ---------------- */
+function handlePrivate(msg) {
+    let other = msg.sender === username ? msg.receiver : msg.sender;
+
+    if (!chats[other]) chats[other] = [];
+
+    chats[other].push(msg);
+
+    // If user NOT currently in this chat tab → make it unread
+    if (selectedChat !== other) {
+        markUnread(other);
+    }
+
+    if (selectedChat === other) {
+        renderChat(other);
+    }
+}
+
+/* ---------------- STORE PUBLIC MESSAGE ---------------- */
+function storeMessage(room, msg) {
+    chats[room].push(msg);
+    if (selectedChat === room) renderChat(room);
+}
+
+/* ---------------- UPDATE LEFT USER LIST ---------------- */
+function renderUserList(users) {
+    let list = `<div class="userItem ${selectedChat === 'PUBLIC' ? 'activeChat' : ''}" 
+                    onclick="openChat('PUBLIC')">
+                    🌍 Public Chat
+                </div>`;
+
+    users.forEach(u => {
+        if (u === username) return;
+        if (!chats[u]) chats[u] = [];
+
+        let unreadClass = chats[u]._unread ? "unread" : "";
+
+        list += `<div class="userItem ${selectedChat === u ? 'activeChat' : ''} ${unreadClass}" 
+                    onclick="openChat('${u}')">
+                    👤 ${u}
+                 </div>`;
+    });
+
+    document.getElementById("userList").innerHTML = list;
+}
+
+/* ---------------- OPEN CHAT TAB ---------------- */
+function openChat(user) {
+    selectedChat = user;
+
+    // Clear unread flag
+    if (chats[user]) chats[user]._unread = false;
+
+    renderUserList(Object.keys(chats));
+    renderChat(user);
+}
+
+/* ---------------- MARK UNREAD ---------------- */
+function markUnread(user) {
+    if (!chats[user]) chats[user] = [];
+    chats[user]._unread = true;
+    renderUserList(Object.keys(chats));
+}
+
+/* ---------------- RENDER CHAT WINDOW ---------------- */
+function renderChat(user) {
+    const chatBox = document.getElementById("chatBox");
+    chatBox.innerHTML = "";
+
+    document.getElementById("chatHeader").textContent =
+        user === "PUBLIC" ? "Public Chat" : "Chat with " + user;
+
+    chats[user].forEach(m => {
+        let div = document.createElement("div");
+        div.classList.add("msg");
+
+        if (m.type === "PRIVATE") div.classList.add("private");
+
+        if (m.sender === username) {
+            div.classList.add("me");
+            div.textContent = `You: ${m.content}`;
+        } else {
+            div.classList.add("other");
+            div.textContent = `${m.sender}: ${m.content}`;
+        }
+
+        chatBox.appendChild(div);
+    });
+
+    chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+/* ---------------- SEND MESSAGE ---------------- */
+function sendMessage() {
+    let content = document.getElementById("msgInput").value.trim();
+    if (!content) return;
+
+    const payload = {
+        type: selectedChat === "PUBLIC" ? "CHAT" : "PRIVATE",
+        sender: username,
+        target: selectedChat === "PUBLIC" ? "" : selectedChat,
+        content: content
+    };
+
+    socket.send(JSON.stringify(payload));
+    document.getElementById("msgInput").value = "";
+}
+</script>
+
+</body>
+</html>
+ 
